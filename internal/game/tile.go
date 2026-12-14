@@ -72,8 +72,8 @@ type waterTile struct {
 }
 
 func (t waterTile) MoveInto(m *model, nx, ny, dx, dy int, pull bool) MoveResult {
-	m.x, m.y = nx, ny
-	return MoveResult{CanMove: true, Sound: t.sound}
+	m.message = "Water. A pushed box could fill it."
+	return MoveResult{CanMove: false}
 }
 
 func (t waterTile) Clone() Tile {
@@ -82,17 +82,14 @@ func (t waterTile) Clone() Tile {
 
 type doorTile struct {
 	baseTile
-	targetLevel Level
 }
 
 func (t doorTile) MoveInto(m *model, nx, ny, dx, dy int, pull bool) MoveResult {
-	m.grid = t.targetLevel.Grid
-	m.x = t.targetLevel.StartX
-	m.y = t.targetLevel.StartY
-	m.title = t.targetLevel.Title
-	m.description = t.targetLevel.Description
-	m.history = nil
-	m.moves = 0
+	if m.locksRemaining > 0 {
+		m.message = fmt.Sprintf("The door is shut: %d lock(s) left.", m.locksRemaining)
+		return MoveResult{CanMove: false}
+	}
+	m.advance()
 	return MoveResult{CanMove: true, Sound: t.sound}
 }
 
@@ -132,15 +129,29 @@ func (t *boxTile) MoveInto(m *model, nx, ny, dx, dy int, pull bool) MoveResult {
 				return MoveResult{CanMove: true, Sound: t.sound}
 			}
 		} else if behindBoxTile.Kind() == lockKind {
-			// Push into lock
+			// Push into lock: exact count only, box is spent.
 			if targetLock, ok := behindBoxTile.(*lockTile); ok {
 				if t.count == targetLock.requiredCount {
-					m.grid[nny][nnx] = targetLock.targetDoor
+					m.grid[nny][nnx] = e
 					m.grid[ny][nx] = e
 					m.x, m.y = nx, ny
+					m.locksRemaining--
+					if m.locksRemaining == 0 {
+						m.message = "Unlocked. The door is open."
+					} else {
+						m.message = fmt.Sprintf("Unlocked. %d lock(s) left.", m.locksRemaining)
+					}
 					return MoveResult{CanMove: true, Sound: "unlock"}
 				}
+				m.message = fmt.Sprintf("Lock needs %d, box is %d.", targetLock.requiredCount, t.count)
 			}
+		} else if behindBoxTile.Kind() == waterKind {
+			// Sacrifice the box to fill the water.
+			m.grid[nny][nnx] = e
+			m.grid[ny][nx] = e
+			m.x, m.y = nx, ny
+			m.message = "The box fills the water."
+			return MoveResult{CanMove: true, Sound: "splash"}
 		}
 	}
 	return MoveResult{CanMove: false}
@@ -156,7 +167,6 @@ func (t *boxTile) Clone() Tile {
 type lockTile struct {
 	baseTile
 	requiredCount int
-	targetDoor    Tile
 }
 
 func (t *lockTile) MoveInto(m *model, nx, ny, dx, dy int, pull bool) MoveResult {
@@ -167,7 +177,6 @@ func (t *lockTile) Clone() Tile {
 	return &lockTile{
 		baseTile:      t.baseTile,
 		requiredCount: t.requiredCount,
-		targetDoor:    t.targetDoor.Clone(),
 	}
 }
 
@@ -192,22 +201,24 @@ var (
 	water = waterTile{baseTile{kind: waterKind, sound: "splash"}}
 )
 
-func b() *boxTile {
-	return &boxTile{baseTile: baseTile{kind: boxKind, sound: "push"}}
+func b(count ...int) *boxTile {
+	box := &boxTile{baseTile: baseTile{kind: boxKind, sound: "push"}}
+	if len(count) > 0 {
+		box.count = count[0]
+	}
+	return box
 }
 
-func newLock(requiredCount int, targetDoor Tile) *lockTile {
+func newLock(requiredCount int) *lockTile {
 	return &lockTile{
 		baseTile:      baseTile{kind: lockKind},
 		requiredCount: requiredCount,
-		targetDoor:    targetDoor,
 	}
 }
 
-func newDoor(targetLevel Level) *doorTile {
+func newDoor() *doorTile {
 	return &doorTile{
-		baseTile:    baseTile{kind: doorKind, sound: "door"},
-		targetLevel: targetLevel,
+		baseTile: baseTile{kind: doorKind, sound: "door"},
 	}
 }
 
@@ -256,9 +267,6 @@ var tiles = map[tileKind]tileInfo{
 }
 
 func (t *boxTile) DisplayChar() string {
-	if t.count == 0 {
-		return tiles[boxKind].char
-	}
 	if t.count <= 9 {
 		fullWidthNums := []string{"０", "１", "２", "３", "４", "５", "６", "７", "８", "９"}
 		return fullWidthNums[t.count]

@@ -11,7 +11,7 @@ func TestDisplayChar(t *testing.T) {
 		count int
 		want  string
 	}{
-		{"Initial box state", 0, "箱"},
+		{"Initial box state", 0, "０"},
 		{"Count 1", 1, "１"},
 		{"Count 9", 9, "９"},
 		{"Count 10", 10, "10"},
@@ -48,11 +48,11 @@ func TestBoxCountDisplay(t *testing.T) {
 		return m.View()
 	}
 
-	// 1. Initial box state (count 0)
-	// Should display "箱" (standard box character)
+	// 1. Initial box state (count 0) shows its number, so the
+	// match-the-lock rule is visible from the first move.
 	view := getView()
-	if !strings.Contains(view, "箱") {
-		t.Errorf("Initial view should contain '箱', got: %s", view)
+	if !strings.Contains(view, "０") {
+		t.Errorf("Initial view should contain '０', got: %s", view)
 	}
 
 	// 2. Push box once (count 1)

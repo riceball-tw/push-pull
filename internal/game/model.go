@@ -2,6 +2,7 @@ package game
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,37 +13,80 @@ import (
 )
 
 type model struct {
-	x, y        int
-	grid        [][]Tile
-	sound       string
-	moves       int
-	history     []state
-	title       string
-	description string
-	audioOnce   *sync.Once
+	x, y           int
+	grid           [][]Tile
+	sound          string
+	moves          int
+	totalMoves     int
+	history        []state
+	title          string
+	description    string
+	par            int
+	levelIndex     int // -1 for a custom level outside the arc
+	level          Level
+	locksRemaining int
+	message        string
+	victory        bool
+	audioOnce      *sync.Once
 }
 
 type state struct {
-	x, y        int
-	grid        [][]Tile
-	title       string
-	description string
+	x, y           int
+	grid           [][]Tile
+	title          string
+	description    string
+	locksRemaining int
+	message        string
+}
+
+func cloneGrid(grid [][]Tile) [][]Tile {
+	newGrid := make([][]Tile, len(grid))
+	for y := range grid {
+		newGrid[y] = make([]Tile, len(grid[y]))
+		for x := range grid[y] {
+			newGrid[y][x] = grid[y][x].Clone()
+		}
+	}
+	return newGrid
 }
 
 func (m model) snapshot() state {
-	newGrid := make([][]Tile, len(m.grid))
-	for y := range m.grid {
-		newGrid[y] = make([]Tile, len(m.grid[y]))
-		for x := range m.grid[y] {
-			newGrid[y][x] = m.grid[y][x].Clone()
-		}
-	}
 	return state{
-		x:           m.x,
-		y:           m.y,
-		grid:        newGrid,
-		title:       m.title,
-		description: m.description,
+		x:              m.x,
+		y:              m.y,
+		grid:           cloneGrid(m.grid),
+		title:          m.title,
+		description:    m.description,
+		locksRemaining: m.locksRemaining,
+		message:        m.message,
+	}
+}
+
+// loadLevel (re)starts a level from its definition, so restart and replay
+// never inherit boxes mutated by an earlier attempt.
+func (m *model) loadLevel(index int, l Level) {
+	m.levelIndex = index
+	m.level = l
+	m.grid = cloneGrid(l.Grid)
+	m.x = l.StartX
+	m.y = l.StartY
+	m.title = l.Title
+	m.description = l.Description
+	m.par = l.Par
+	m.locksRemaining = l.Locks
+	m.history = nil
+	m.moves = 0
+	m.message = ""
+	m.victory = false
+}
+
+// advance moves through an open exit door to the next level, or to victory.
+func (m *model) advance() {
+	if m.levelIndex >= 0 && m.levelIndex+1 < len(levels) {
+		m.loadLevel(m.levelIndex+1, levels[m.levelIndex+1])
+	} else if m.levelIndex >= 0 {
+		m.victory = true
+		m.history = nil
 	}
 }
 
@@ -51,9 +95,24 @@ func (m model) Init() tea.Cmd {
 }
 
 func (m model) View() string {
-	var s string
-	s += lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FAFAFA")).Background(lipgloss.Color("#7D54F2")).Padding(0, 1).Render(m.title) + "\n"
-	s += lipgloss.NewStyle().Italic(true).Foreground(lipgloss.Color("#EEE")).Render(m.description) + "\n\n"
+	if m.victory {
+		var s strings.Builder
+		s.WriteString(lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FAFAFA")).Background(lipgloss.Color("#7D54F2")).Padding(0, 1).Render("Victory") + "\n\n")
+		s.WriteString(fmt.Sprintf("You finished all %d levels in %d moves (par %d).\n", len(levels), m.totalMoves, totalPar()))
+		if m.totalMoves <= totalPar() {
+			s.WriteString("At or under par. Clean pushing.\n")
+		}
+		s.WriteString("\nr restart · q quit")
+		return s.String()
+	}
+
+	var s strings.Builder
+	title := m.title
+	if m.levelIndex >= 0 && m.level.Title != "" {
+		title = fmt.Sprintf("Level %d/%d — %s", m.levelIndex+1, len(levels), m.title)
+	}
+	s.WriteString(lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FAFAFA")).Background(lipgloss.Color("#7D54F2")).Padding(0, 1).Render(title) + "\n")
+	s.WriteString(lipgloss.NewStyle().Italic(true).Foreground(lipgloss.Color("#EEE")).Render(m.description) + "\n\n")
 
 	height := len(m.grid)
 	if height == 0 {
@@ -70,22 +129,50 @@ func (m model) View() string {
 				tile := m.grid[y][x]
 				info := tiles[tile.Kind()]
 				char := info.char
+				style := info.style
 				if bt, ok := tile.(*boxTile); ok {
 					char = bt.DisplayChar()
 				} else if lt, ok := tile.(*lockTile); ok {
 					char = lt.DisplayChar()
+				} else if tile.Kind() == doorKind && m.locksRemaining == 0 {
+					// Open door glows so the goal state is obvious.
+					style = lipgloss.NewStyle().Foreground(lipgloss.Color("#0f023e")).Background(lipgloss.Color("#a6e3a1"))
 				}
-				line += info.style.Render(char)
+				line += style.Render(char)
 			}
 		}
-		s += line + "\n"
+		s.WriteString(line + "\n")
 	}
 
-	if m.sound != "" {
-		s += "\n* Playing sound: " + m.sound + " *"
+	if m.message != "" {
+		s.WriteString("\n" + m.message)
 	}
-	s += fmt.Sprintf("\nMoves: %d", m.moves)
-	return s
+	s.WriteString(fmt.Sprintf("\nMoves: %d / Par: %d · Locks left: %d", m.moves, m.par, m.locksRemaining))
+	s.WriteString("\nMove: arrows / WASD / hjkl · Shift+move: pull · u undo · r restart · q quit")
+	return s.String()
+}
+
+// directionFor maps a key to a move. Shift (uppercase or shift+arrow) pulls.
+func directionFor(key string) (dx, dy int, pull, ok bool) {
+	switch key {
+	case "h", "a", "left":
+		return -1, 0, false, true
+	case "l", "d", "right":
+		return 1, 0, false, true
+	case "k", "w", "up":
+		return 0, -1, false, true
+	case "j", "s", "down":
+		return 0, 1, false, true
+	case "H", "A", "shift+left":
+		return -1, 0, true, true
+	case "L", "D", "shift+right":
+		return 1, 0, true, true
+	case "K", "W", "shift+up":
+		return 0, -1, true, true
+	case "J", "S", "shift+down":
+		return 0, 1, true, true
+	}
+	return 0, 0, false, false
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -107,11 +194,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			})
 		}
 		m.sound = ""
-		dx, dy := 0, 0
-		pull := false
 		switch msg.String() {
 		case "ctrl+c", "q":
 			return m, tea.Quit
+		case "r":
+			if m.victory {
+				m.totalMoves = 0
+				m.loadLevel(0, levels[0])
+			} else {
+				m.loadLevel(m.levelIndex, m.level)
+			}
+			return m, nil
 		case "u":
 			if len(m.history) > 0 {
 				prev := m.history[len(m.history)-1]
@@ -121,40 +214,32 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.grid = prev.grid
 				m.title = prev.title
 				m.description = prev.description
+				m.locksRemaining = prev.locksRemaining
+				m.message = prev.message
 				m.moves--
+				m.totalMoves--
 			}
 			return m, nil
-		case "h": // left
-			dx = -1
-		case "j": // down
-			dy = 1
-		case "k": // up
-			dy = -1
-		case "l": // right
-			dx = 1
-		case "shift+h", "H":
-			dx, pull = -1, true
-		case "shift+j", "J":
-			dy, pull = 1, true
-		case "shift+k", "K":
-			dy, pull = -1, true
-		case "shift+l", "L":
-			dx, pull = 1, true
+		}
+		if m.victory {
+			return m, nil
 		}
 
-		if dx != 0 || dy != 0 {
+		dx, dy, pull, ok := directionFor(msg.String())
+		if ok {
 			nx, ny := m.x+dx, m.y+dy
 			if nx >= 0 && nx < width && ny >= 0 && ny < height {
 				currentState := m.snapshot()
 				targetTile := m.grid[ny][nx]
 				res := targetTile.MoveInto(&m, nx, ny, dx, dy, pull)
 				if res.CanMove {
+					m.totalMoves++
 					if targetTile.Kind() != doorKind {
-						m.history = append(m.history, currentState)
 						m.moves++
+						m.history = append(m.history, currentState)
 					}
 
-					if pull {
+					if pull && targetTile.Kind() != doorKind {
 						// Pull logic: if we moved, check if there was a box behind us
 						bx, by := currentState.x-dx, currentState.y-dy
 						if bx >= 0 && bx < width && by >= 0 && by < height {
@@ -188,14 +273,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func NewModel(l Level) model {
-	return model{
-		x:           l.StartX,
-		y:           l.StartY,
-		grid:        l.Grid,
-		title:       l.Title,
-		description: l.Description,
-		audioOnce:   &sync.Once{},
-	}
+	m := model{audioOnce: &sync.Once{}}
+	m.loadLevel(-1, l)
+	return m
+}
+
+func newGameModel() model {
+	m := model{audioOnce: &sync.Once{}}
+	m.loadLevel(0, levels[0])
+	return m
 }
 
 // Run starts the Bubble Tea program using the initial level configuration.
@@ -212,5 +298,5 @@ func Run(opts ...tea.ProgramOption) error {
 // NewProgram constructs a Bubble Tea program configured with the game's
 // initial state.
 func NewProgram(opts ...tea.ProgramOption) (*tea.Program, error) {
-	return tea.NewProgram(NewModel(level1), opts...), nil
+	return tea.NewProgram(newGameModel(), opts...), nil
 }

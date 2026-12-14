@@ -1,6 +1,21 @@
-# Push Pull Puzzle Game
+# Push Pull
 
-> Push & Pull box to unlock doors! Puzzle game in terminal or webpage through WASM
+> A tiny puzzle game about arithmetic Sokoban: distance is value.
+
+**[▶ Play in your browser](https://riceball-tw.github.io/push-pull/)** — 10 levels, about 5–10 minutes.
+
+## How to play
+
+Every box carries a number. Every lock wants an exact number.
+
+- **Push** a box: its number goes **+1**
+- **Pull** a box (Shift+move): its number goes **−1** — but an empty box is light, so pulling it is free
+- **Merge** two boxes into one: their numbers add, and the collision sparks **+1**
+- Push a box into a lock with the **exact** number to unlock it. The exit door opens when every lock is open.
+- A box pushed into water fills it — and doesn't come back.
+
+Controls: arrows / WASD / hjkl to move, Shift+move to pull, `u` undo, `r` restart, `q` quit.
+Each level shows a par; pars are solver-verified optimal move counts.
 
 Built with [Bubble Tea](https://github.com/charmbracelet/bubbletea). This version includes a WebAssembly (WASM) port that allows the game to run directly in any modern web browser.
 
