@@ -11,11 +11,9 @@ func TestLockTile(t *testing.T) {
 	// Lock at (2, 0) requiring 10
 	// Door is the target of the lock.
 
-	targetDoor := doorTile{baseTile: baseTile{kind: doorKind}}
 	lock := &lockTile{
 		baseTile:      baseTile{kind: lockKind},
 		requiredCount: 10,
-		targetDoor:    targetDoor,
 	}
 	box := b()
 	box.count = 10 // Exact count required
@@ -24,9 +22,10 @@ func TestLockTile(t *testing.T) {
 		{e, box, lock, e},
 	}
 	m := model{
-		x:    0,
-		y:    0,
-		grid: grid,
+		x:              0,
+		y:              0,
+		grid:           grid,
+		locksRemaining: 1,
 	}
 
 	// Move right into box
@@ -44,8 +43,11 @@ func TestLockTile(t *testing.T) {
 		t.Errorf("Tile at (1, 0) should be empty after push, got %v", m.grid[0][1].Kind())
 	}
 
-	if m.grid[0][2].Kind() != doorKind {
-		t.Errorf("Tile at (2, 0) should be door after unlock, got %v", m.grid[0][2].Kind())
+	if m.grid[0][2].Kind() != emptyKind {
+		t.Errorf("Tile at (2, 0) should be empty after unlock, got %v", m.grid[0][2].Kind())
+	}
+	if m.locksRemaining != 0 {
+		t.Errorf("locksRemaining should be 0 after unlock, got %d", m.locksRemaining)
 	}
 }
 
@@ -55,11 +57,9 @@ func TestLockTileInsufficientCount(t *testing.T) {
 	// Box at (1, 0) with count 1
 	// Lock at (2, 0) requiring 10
 
-	targetDoor := doorTile{baseTile: baseTile{kind: doorKind}}
 	lock := &lockTile{
 		baseTile:      baseTile{kind: lockKind},
 		requiredCount: 10,
-		targetDoor:    targetDoor,
 	}
 	box := b()
 	box.count = 9 // Will NOT become 10 when pushed, still < 10
@@ -90,5 +90,8 @@ func TestLockTileInsufficientCount(t *testing.T) {
 
 	if m.grid[0][2].Kind() != lockKind {
 		t.Errorf("Tile at (2, 0) should still be lock, got %v", m.grid[0][2].Kind())
+	}
+	if m.message == "" {
+		t.Error("expected feedback message explaining the mismatch")
 	}
 }

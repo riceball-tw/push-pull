@@ -160,75 +160,57 @@ func Test_Quit(t *testing.T) {
 	}
 }
 
-func Test_Door_Teleport(t *testing.T) {
-	grid2 := [][]Tile{
-		{e, e, e},
-		{e, e, e},
-		{e, e, e},
-	}
-	grid1 := [][]Tile{
-		{e, e, e},
-		{e, e, e},
-		{e, e, e},
-	}
+func Test_Door_Advance(t *testing.T) {
+	m := newGameModel()
+	m.audioOnce = nil
 
-	// Place a door in grid1 at (1,1) leading to grid2
-	grid1[1][1] = doorTile{
-		baseTile:    baseTile{kind: doorKind},
-		targetLevel: Level{Grid: grid2, StartX: 2, StartY: 2},
+	// Solve level 1 and walk through the open door.
+	for _, key := range []string{"l", "l", "l", "l", "l"} {
+		newModel, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
+		m = newModel.(model)
 	}
+	if m.levelIndex != 1 || m.title != "Runway" {
+		t.Errorf("expected to advance to Runway, got level %d %q", m.levelIndex, m.title)
+	}
+}
 
+func Test_Door_Shut_While_Locks_Remain(t *testing.T) {
 	m := model{
-		x:    0,
-		y:    1,
-		grid: grid1,
+		x:              0,
+		y:              0,
+		grid:           [][]Tile{{e, newDoor()}},
+		locksRemaining: 1,
 	}
-
-	// Move right from (0,1) to (1,1), which is a door
-	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")}
-	newModel, _ := m.Update(msg)
+	newModel, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")})
 	res := newModel.(model)
-
-	if res.x != 2 || res.y != 2 {
-		t.Errorf("expected teleport to (2,2), got (%d,%d)", res.x, res.y)
+	if res.x != 0 {
+		t.Errorf("shut door should block movement, player at x=%d", res.x)
 	}
-
-	// Verify grid changed (grid2 should have different pointer/identity if we want to be strict,
-	// but here we check if a tile change in grid2 is reflected in res.grid)
-	grid2[0][0] = w
-	if res.grid[0][0].Kind() != wallKind {
-		t.Errorf("expected grid to be grid2")
+	if res.message == "" {
+		t.Error("expected feedback message for shut door")
 	}
 }
 
 func Test_Sound_Triggers(t *testing.T) {
+	// Pushing a box into water fills it and splashes.
 	grid := [][]Tile{
-		{e, water},
-		{e, e},
+		{e, b(), water},
+		{e, e, e},
 	}
-	// Note: water has sound: "splash"
+	m := model{x: 0, y: 0, grid: grid}
 
-	m := model{
-		x:    0,
-		y:    0,
-		grid: grid,
-	}
-
-	// Move right onto water
-	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")}
-	newModel, cmd := m.Update(msg)
+	newModel, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")})
 	res := newModel.(model)
 
 	if res.x != 1 || res.y != 0 {
 		t.Errorf("expected movement to (1,0), got (%d,%d)", res.x, res.y)
 	}
-
+	if res.grid[0][2].Kind() != emptyKind {
+		t.Errorf("water should be filled, got %v", res.grid[0][2].Kind())
+	}
 	if cmd == nil {
 		t.Fatal("expected a command for sound")
 	}
-
-	// In tests, speaker might not be initialized, but we can still check the message
-	// returned by the command.
 	soundM := cmd()
 	if sm, ok := soundM.(soundMsg); ok {
 		if string(sm) != "splash" {
@@ -238,7 +220,6 @@ func Test_Sound_Triggers(t *testing.T) {
 		t.Errorf("expected command to return soundMsg, got %T", soundM)
 	}
 
-	// Verify that soundMsg updates the model
 	m2, cmd2 := res.Update(soundM)
 	res2 := m2.(model)
 	if res2.sound != "splash" {
@@ -248,7 +229,6 @@ func Test_Sound_Triggers(t *testing.T) {
 		t.Error("expected nil command after soundMsg")
 	}
 
-	// Verify that another key press clears the sound
 	m3, _ := res2.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("h")})
 	res3 := m3.(model)
 	if res3.sound != "" {
@@ -256,41 +236,12 @@ func Test_Sound_Triggers(t *testing.T) {
 	}
 }
 
-func Test_Door_Sound(t *testing.T) {
-	grid2 := [][]Tile{{e}}
-	grid1 := [][]Tile{
-		{e, doorTile{baseTile: baseTile{kind: doorKind, sound: "creak"}, targetLevel: Level{Grid: grid2, StartX: 0, StartY: 0}}},
-	}
-
-	m := model{
-		x:    0,
-		y:    0,
-		grid: grid1,
-	}
-
-	// Move right onto door
-	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")}
-	newModel, cmd := m.Update(msg)
+func Test_Water_Blocks_Player(t *testing.T) {
+	m := model{x: 0, y: 0, grid: [][]Tile{{e, water}}}
+	newModel, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")})
 	res := newModel.(model)
-
-	if res.x != 0 || res.y != 0 {
-		t.Errorf("expected teleport to (0,0), got (%d,%d)", res.x, res.y)
-	}
-	if len(res.grid) != len(grid2) || len(res.grid[0]) != len(grid2[0]) {
-		t.Error("expected grid to be grid2")
-	}
-
-	if cmd == nil {
-		t.Fatal("expected a command for door sound")
-	}
-
-	soundM := cmd()
-	if sm, ok := soundM.(soundMsg); ok {
-		if string(sm) != "creak" {
-			t.Errorf("expected sound 'creak', got '%s'", string(sm))
-		}
-	} else {
-		t.Errorf("expected command to return soundMsg, got %T", soundM)
+	if res.x != 0 {
+		t.Errorf("water should block the player, player at x=%d", res.x)
 	}
 }
 

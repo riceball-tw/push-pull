@@ -52,86 +52,49 @@ func TestLevelMetadataView(t *testing.T) {
 }
 
 func TestLevelMetadataTransition(t *testing.T) {
-	level2 := Level{
-		Title:       "Level Two",
-		Description: "The second level",
-		Grid: [][]Tile{
-			{e},
-		},
-		StartX: 0,
-		StartY: 0,
+	m := newGameModel()
+	m.audioOnce = nil
+
+	if m.title != "Push" {
+		t.Fatalf("expected initial title 'Push', got %q", m.title)
 	}
 
-	level1 := Level{
-		Title:       "Level One",
-		Description: "The first level",
-		Grid: [][]Tile{
-			{e, newDoor(level2)},
-		},
-		StartX: 0,
-		StartY: 0,
+	// Solve level 1: push, push into lock, walk to the door.
+	for _, key := range []string{"l", "l", "l", "l", "l"} {
+		newModel, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
+		m = newModel.(model)
 	}
 
-	m := NewModel(level1)
-
-	if m.title != "Level One" {
-		t.Fatalf("expected initial title 'Level One', got %q", m.title)
+	if m.title != "Runway" {
+		t.Errorf("expected title to update to 'Runway', got %q", m.title)
 	}
-
-	// Move right onto the door
-	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")}
-	newModel, _ := m.Update(msg)
-	res := newModel.(model)
-
-	if res.title != "Level Two" {
-		t.Errorf("expected title to update to 'Level Two', got %q", res.title)
+	if m.levelIndex != 1 {
+		t.Errorf("expected levelIndex 1, got %d", m.levelIndex)
 	}
-	if res.description != "The second level" {
-		t.Errorf("expected description to update to 'The second level', got %q", res.description)
+	if m.moves != 0 {
+		t.Errorf("expected moves reset on new level, got %d", m.moves)
+	}
+	if m.totalMoves != 5 {
+		t.Errorf("expected totalMoves 5, got %d", m.totalMoves)
 	}
 }
 
 func TestLevelMetadataUndo(t *testing.T) {
-	level2 := Level{
-		Title:       "Level Two",
-		Description: "The second level",
-		Grid: [][]Tile{
-			{e},
-		},
-		StartX: 0,
-		StartY: 0,
+	m := newGameModel()
+	m.audioOnce = nil
+
+	for _, key := range []string{"l", "l", "l", "l", "l"} {
+		newModel, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
+		m = newModel.(model)
+	}
+	if m.title != "Runway" {
+		t.Fatalf("failed to transition to Runway")
 	}
 
-	level1 := Level{
-		Title:       "Level One",
-		Description: "The first level",
-		Grid: [][]Tile{
-			{e, newDoor(level2)},
-		},
-		StartX: 0,
-		StartY: 0,
-	}
-
-	m := NewModel(level1)
-
-	// Move onto door
-	msgL := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")}
-	m1, _ := m.Update(msgL)
-	res1 := m1.(model)
-
-	if res1.title != "Level Two" {
-		t.Fatalf("failed to transition to Level Two")
-	}
-
-	// Undo - should no longer go back to Level One
-	msgU := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("u")}
-	m2, _ := res1.Update(msgU)
-	res2 := m2.(model)
-
-	if res2.title != "Level Two" {
-		t.Errorf("expected title to stay 'Level Two' after undo, got %q", res2.title)
-	}
-	if res2.description != "The second level" {
-		t.Errorf("expected description to stay 'The second level' after undo, got %q", res2.description)
+	// Undo must not take the player back to the previous level.
+	newModel, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("u")})
+	res := newModel.(model)
+	if res.title != "Runway" {
+		t.Errorf("expected title to stay 'Runway' after undo, got %q", res.title)
 	}
 }
