@@ -1,6 +1,7 @@
 package game
 
 import (
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -191,6 +192,25 @@ func Test_Door_Shut_While_Locks_Remain(t *testing.T) {
 	}
 }
 
+// soundFromCmd unwraps a command (possibly a batch of sound + flash
+// tick) and returns the soundMsg it produces.
+func soundFromCmd(cmd tea.Cmd) (soundMsg, bool) {
+	if cmd == nil {
+		return "", false
+	}
+	switch msg := cmd().(type) {
+	case soundMsg:
+		return msg, true
+	case tea.BatchMsg:
+		for _, c := range msg {
+			if sm, ok := soundFromCmd(c); ok {
+				return sm, true
+			}
+		}
+	}
+	return "", false
+}
+
 func Test_Sound_Triggers(t *testing.T) {
 	// Pushing a box into water fills it and splashes.
 	grid := [][]Tile{
@@ -211,13 +231,12 @@ func Test_Sound_Triggers(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("expected a command for sound")
 	}
-	soundM := cmd()
-	if sm, ok := soundM.(soundMsg); ok {
-		if string(sm) != "splash" {
-			t.Errorf("expected sound 'splash', got '%s'", string(sm))
-		}
-	} else {
-		t.Errorf("expected command to return soundMsg, got %T", soundM)
+	soundM, ok := soundFromCmd(cmd)
+	if !ok {
+		t.Fatal("expected command to produce a soundMsg")
+	}
+	if string(soundM) != "splash" {
+		t.Errorf("expected sound 'splash', got '%s'", string(soundM))
 	}
 
 	m2, cmd2 := res.Update(soundM)
@@ -366,13 +385,11 @@ func Test_Push_Box(t *testing.T) {
 				if cmd == nil {
 					t.Errorf("%s: expected a command for sound", tt.name)
 				} else {
-					soundM := cmd()
-					if sm, ok := soundM.(soundMsg); ok {
-						if string(sm) != "push" {
-							t.Errorf("%s: expected sound 'push', got '%s'", tt.name, string(sm))
-						}
-					} else {
-						t.Errorf("%s: expected command to return soundMsg, got %T", tt.name, soundM)
+					sm, ok := soundFromCmd(cmd)
+					if !ok {
+						t.Errorf("%s: expected command to produce a soundMsg", tt.name)
+					} else if name := strings.Split(string(sm), ":")[0]; name != "push" && name != "merge" {
+						t.Errorf("%s: expected push/merge sound, got '%s'", tt.name, string(sm))
 					}
 				}
 			}

@@ -28,7 +28,16 @@ type model struct {
 	message        string
 	victory        bool
 	audioOnce      *sync.Once
+	termWidth      int
+	termHeight     int
+	// flash is the one-beat highlight on the tile that just changed,
+	// with a short label ("+1 = 2", "MERGE = 3", "UNLOCKED").
+	flashX, flashY int
+	flashTTL       int
+	flashLabel     string
 }
+
+type tickMsg struct{}
 
 type state struct {
 	x, y           int
@@ -78,6 +87,8 @@ func (m *model) loadLevel(index int, l Level) {
 	m.moves = 0
 	m.message = ""
 	m.victory = false
+	m.flashTTL = 0
+	m.flashLabel = ""
 }
 
 // advance moves through an open exit door to the next level, or to victory.
@@ -94,16 +105,41 @@ func (m model) Init() tea.Cmd {
 	return nil
 }
 
+// place centers content in the terminal when its size is known
+// (the web build reports it; a plain terminal does too). Without a
+// size, or when content does not fit, it renders as-is.
+func (m model) place(content string) string {
+	if m.termWidth <= 0 || m.termHeight <= 0 {
+		return content
+	}
+	if lipgloss.Width(content) > m.termWidth || lipgloss.Height(content) > m.termHeight {
+		return content
+	}
+	return lipgloss.Place(m.termWidth, m.termHeight,
+		lipgloss.Center, lipgloss.Center, content)
+}
+
+var (
+	titleStyle = lipgloss.NewStyle().Bold(true).
+			Foreground(lipgloss.Color("#11111b")).
+			Background(lipgloss.Color("#cba6f7")).
+			Padding(0, 1)
+	descStyle       = lipgloss.NewStyle().Italic(true).Foreground(lipgloss.Color("#a6adc8"))
+	dimStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("#6c7086"))
+	statStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("#cdd6f4"))
+	flashLabelStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#f9e2af"))
+)
+
 func (m model) View() string {
 	if m.victory {
 		var s strings.Builder
-		s.WriteString(lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FAFAFA")).Background(lipgloss.Color("#7D54F2")).Padding(0, 1).Render("Victory") + "\n\n")
-		s.WriteString(fmt.Sprintf("You finished all %d levels in %d moves (par %d).\n", len(levels), m.totalMoves, totalPar()))
+		s.WriteString(titleStyle.Render("✦ Victory ✦") + "\n\n")
+		s.WriteString(statStyle.Render(fmt.Sprintf("You finished all %d levels in %d moves (par %d).", len(levels), m.totalMoves, totalPar())) + "\n")
 		if m.totalMoves <= totalPar() {
-			s.WriteString("At or under par. Clean pushing.\n")
+			s.WriteString(lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#a6e3a1")).Render("At or under par. Clean pushing.") + "\n")
 		}
-		s.WriteString("\nr restart · q quit")
-		return s.String()
+		s.WriteString("\n" + dimStyle.Render("r restart · q quit"))
+		return m.place(s.String())
 	}
 
 	var s strings.Builder
@@ -111,8 +147,11 @@ func (m model) View() string {
 	if m.levelIndex >= 0 && m.level.Title != "" {
 		title = fmt.Sprintf("Level %d/%d — %s", m.levelIndex+1, len(levels), m.title)
 	}
-	s.WriteString(lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FAFAFA")).Background(lipgloss.Color("#7D54F2")).Padding(0, 1).Render(title) + "\n")
-	s.WriteString(lipgloss.NewStyle().Italic(true).Foreground(lipgloss.Color("#EEE")).Render(m.description) + "\n\n")
+	s.WriteString(titleStyle.Render(title) + "\n")
+	if m.termWidth == 0 || m.termWidth >= 46 {
+		s.WriteString(descStyle.Render(m.description) + "\n")
+	}
+	s.WriteString("\n")
 
 	height := len(m.grid)
 	if height == 0 {
@@ -124,32 +163,53 @@ func (m model) View() string {
 		line := ""
 		for x := 0; x < width; x++ {
 			if x == m.x && y == m.y {
-				line += playerStyle.Render("我")
-			} else {
-				tile := m.grid[y][x]
-				info := tiles[tile.Kind()]
-				char := info.char
-				style := info.style
-				if bt, ok := tile.(*boxTile); ok {
-					char = bt.DisplayChar()
-				} else if lt, ok := tile.(*lockTile); ok {
-					char = lt.DisplayChar()
-				} else if tile.Kind() == doorKind && m.locksRemaining == 0 {
-					// Open door glows so the goal state is obvious.
-					style = lipgloss.NewStyle().Foreground(lipgloss.Color("#0f023e")).Background(lipgloss.Color("#a6e3a1"))
-				}
-				line += style.Render(char)
+				line += playerStyle.Render("@ ")
+				continue
 			}
+			tile := m.grid[y][x]
+			info := tiles[tile.Kind()]
+			char := info.char
+			style := info.style
+			switch t := tile.(type) {
+			case *boxTile:
+				char = t.DisplayChar()
+				style = boxStyle(t.count)
+			case *lockTile:
+				char = t.DisplayChar()
+			default:
+				if tile.Kind() == doorKind && m.locksRemaining == 0 {
+					style = doorOpenStyle
+				}
+				if tile.Kind() == emptyKind && (x+y)%2 == 1 {
+					// Checkerboard floor so movement reads against it.
+					style = style.Background(lipgloss.Color("#2c2c42"))
+				}
+			}
+			if m.flashTTL > 0 && x == m.flashX && y == m.flashY {
+				style = flashStyle
+			}
+			line += style.Render(char)
 		}
 		s.WriteString(line + "\n")
 	}
 
+	// The message row is always reserved so the layout never jumps.
+	s.WriteString("\n")
 	if m.message != "" {
-		s.WriteString("\n" + m.message)
+		s.WriteString(statStyle.Render(m.message))
 	}
-	s.WriteString(fmt.Sprintf("\nMoves: %d / Par: %d · Locks left: %d", m.moves, m.par, m.locksRemaining))
-	s.WriteString("\nMove: arrows / WASD / hjkl · Shift+move: pull · u undo · r restart · q quit")
-	return s.String()
+	s.WriteString("\n" + statStyle.Render(fmt.Sprintf("Moves: %d / Par: %d · Locks left: %d", m.moves, m.par, m.locksRemaining)))
+	if m.flashTTL > 0 && m.flashLabel != "" {
+		s.WriteString("   " + flashLabelStyle.Render(m.flashLabel))
+	}
+	if m.termWidth > 0 && m.termWidth < 46 {
+		s.WriteString("\n" + dimStyle.Render("arrows/WASD move · Shift pull"))
+		s.WriteString("\n" + dimStyle.Render("u undo · r restart · q quit"))
+	} else {
+		s.WriteString("\n" + dimStyle.Render("Move: arrows / WASD / hjkl · Shift+move: pull"))
+		s.WriteString("\n" + dimStyle.Render("u undo · r restart · q quit"))
+	}
+	return m.place(s.String())
 }
 
 // directionFor maps a key to a move. Shift (uppercase or shift+arrow) pulls.
@@ -184,6 +244,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.termWidth, m.termHeight = msg.Width, msg.Height
+		return m, nil
+	case tickMsg:
+		if m.flashTTL > 0 {
+			m.flashTTL--
+			if m.flashTTL > 0 {
+				return m, tickCmd()
+			}
+			m.flashLabel = ""
+		}
+		return m, nil
 	case tea.KeyMsg:
 		// Initialize audio on first key press to satisfy browser's user gesture requirement.
 		// Doing it here instead of NewProgram avoids blocking the initial render in WASM.
@@ -218,6 +290,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.message = prev.message
 				m.moves--
 				m.totalMoves--
+				m.flashTTL = 0
+				m.flashLabel = ""
 			}
 			return m, nil
 		}
@@ -253,12 +327,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 									if box.count < 0 {
 										box.count = 0
 									}
+									res = MoveResult{CanMove: true, Sound: "pull",
+										Event: "pull", X: currentState.x, Y: currentState.y, Count: box.count}
 								}
 							}
 						}
 					}
 
-					if res.Sound != "" {
+					if res.Event != "" {
+						cmd = m.feedback(res)
+					} else if res.Sound != "" {
 						cmd = playSound(res.Sound)
 					}
 				}
@@ -270,6 +348,39 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	return m, cmd
+}
+
+func tickCmd() tea.Cmd {
+	return tea.Tick(90*time.Millisecond, func(time.Time) tea.Msg { return tickMsg{} })
+}
+
+// feedback flashes the changed tile, labels what happened, and plays
+// the sound pitched by the box's new count.
+func (m *model) feedback(res MoveResult) tea.Cmd {
+	m.flashX, m.flashY = res.X, res.Y
+	m.flashTTL = 3
+	switch res.Event {
+	case "push":
+		m.flashLabel = fmt.Sprintf("+1 = %d", res.Count)
+	case "pull":
+		m.flashLabel = fmt.Sprintf("-1 = %d", res.Count)
+	case "merge":
+		m.flashLabel = fmt.Sprintf("MERGE = %d", res.Count)
+		m.flashTTL = 5
+	case "unlock":
+		m.flashLabel = "UNLOCKED"
+		m.flashTTL = 5
+	case "splash":
+		m.flashLabel = "SPLASH"
+	default:
+		m.flashLabel = ""
+		m.flashTTL = 0
+	}
+	sound := res.Sound
+	if sound == "push" || sound == "pull" || sound == "merge" {
+		sound = fmt.Sprintf("%s:%d", sound, res.Count)
+	}
+	return tea.Batch(playSound(sound), tickCmd())
 }
 
 func NewModel(l Level) model {
