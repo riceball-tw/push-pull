@@ -11,12 +11,12 @@ func TestDisplayChar(t *testing.T) {
 		count int
 		want  string
 	}{
-		{"Initial box state", 0, "０"},
-		{"Count 1", 1, "１"},
-		{"Count 9", 9, "９"},
+		{"Initial box state", 0, "0 "},
+		{"Count 1", 1, "1 "},
+		{"Count 9", 9, "9 "},
 		{"Count 10", 10, "10"},
 		{"Count 99", 99, "99"},
-		{"Count 100", 100, "＋"},
+		{"Count 100", 100, "++"},
 	}
 
 	for _, tt := range tests {
@@ -51,22 +51,22 @@ func TestBoxCountDisplay(t *testing.T) {
 	// 1. Initial box state (count 0) shows its number, so the
 	// match-the-lock rule is visible from the first move.
 	view := getView()
-	if !strings.Contains(view, "０") {
+	if !strings.Contains(view, "0 ") {
 		t.Errorf("Initial view should contain '０', got: %s", view)
 	}
 
 	// 2. Push box once (count 1)
 	box.count = 1
 	view = getView()
-	if !strings.Contains(view, "１") {
+	if !strings.Contains(view, "1 ") {
 		t.Errorf("View with count 1 should contain '１', got: %s", view)
 	}
 
 	// 3. Push box 9 times (count 9)
 	box.count = 9
 	view = getView()
-	if !strings.Contains(view, "９") {
-		t.Errorf("View with count 9 should contain '９', got: %s", view)
+	if !strings.Contains(view, "9 ") {
+		t.Errorf("View with count 9 should contain '9 ', got: %s", view)
 	}
 
 	// 4. Push box 10 times (count 10)
@@ -80,8 +80,8 @@ func TestBoxCountDisplay(t *testing.T) {
 	// 5. Push box 100 times
 	box.count = 100
 	view = getView()
-	// Should show "＋" to maintain 2-column width
-	if !strings.Contains(view, "＋") {
+	// Should show "++" to maintain 2-column width
+	if !strings.Contains(view, "++") {
 		t.Errorf("View with count 100 should contain '＋', got: %s", view)
 	}
 }
