@@ -112,11 +112,40 @@ func (m model) place(content string) string {
 	if m.termWidth <= 0 || m.termHeight <= 0 {
 		return content
 	}
-	if lipgloss.Width(content) > m.termWidth || lipgloss.Height(content) > m.termHeight {
+	// Always return a full-height frame: changing frame height between
+	// renders makes the standard renderer scroll and clip the title.
+	if lipgloss.Width(content) > m.termWidth {
+		content = lipgloss.NewStyle().MaxWidth(m.termWidth).Render(content)
+	}
+	if lipgloss.Height(content) > m.termHeight {
 		return content
 	}
 	return lipgloss.Place(m.termWidth, m.termHeight,
 		lipgloss.Center, lipgloss.Center, content)
+}
+
+// wrapText word-wraps s to width columns (descriptions can be wider
+// than a ~54-column web terminal).
+func wrapText(s string, width int) string {
+	if width <= 0 || len(s) <= width {
+		return s
+	}
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(s) {
+		if line != "" && len(line)+1+len(word) > width {
+			lines = append(lines, line)
+			line = word
+		} else if line == "" {
+			line = word
+		} else {
+			line += " " + word
+		}
+	}
+	if line != "" {
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 var (
@@ -149,7 +178,7 @@ func (m model) View() string {
 	}
 	s.WriteString(titleStyle.Render(title) + "\n")
 	if m.termWidth == 0 || m.termWidth >= 46 {
-		s.WriteString(descStyle.Render(m.description) + "\n")
+		s.WriteString(descStyle.Render(wrapText(m.description, m.termWidth)) + "\n")
 	}
 	s.WriteString("\n")
 

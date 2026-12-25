@@ -76,3 +76,24 @@ func TestBoxStyleClamps(t *testing.T) {
 		t.Error("box color should clamp at the top of the palette")
 	}
 }
+
+// A description wider than the terminal wraps instead of making the
+// frame wider than the terminal (which scrolled the title off-screen).
+func TestViewWrapsLongDescription(t *testing.T) {
+	m := newGameModel()
+	m.audioOnce = nil
+	m.levelIndex = 1
+	m.loadLevel(1, levels[1]) // Runway: 58-char description
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 54, Height: 15})
+	m = updated.(model)
+	view := m.View()
+	if lipgloss.Width(view) > 54 {
+		t.Errorf("view wider than terminal: %d", lipgloss.Width(view))
+	}
+	if lipgloss.Height(view) != 15 {
+		t.Errorf("view should fill terminal height, got %d", lipgloss.Height(view))
+	}
+	if !strings.Contains(view, "Level 2/10") || !strings.Contains(view, "freely.") {
+		t.Errorf("title and full description should be visible:\n%s", view)
+	}
+}
