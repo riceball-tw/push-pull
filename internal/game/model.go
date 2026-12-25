@@ -172,12 +172,19 @@ func (m model) View() string {
 	}
 
 	var s strings.Builder
+	// One-line HUD. The board is the presentation; text earns its
+	// place only before the first move, when it teaches.
 	title := m.title
 	if m.levelIndex >= 0 && m.level.Title != "" {
-		title = fmt.Sprintf("Level %d/%d — %s", m.levelIndex+1, len(levels), m.title)
+		title = fmt.Sprintf("%d/%d %s", m.levelIndex+1, len(levels), m.title)
 	}
-	s.WriteString(titleStyle.Render(title) + "\n")
-	if m.termWidth == 0 || m.termWidth >= 46 {
+	s.WriteString(titleStyle.Render(title))
+	s.WriteString(dimStyle.Render(fmt.Sprintf("  moves %d/%d · locks %d", m.moves, m.par, m.locksRemaining)))
+	if m.flashTTL > 0 && m.flashLabel != "" {
+		s.WriteString("  " + flashLabelStyle.Render(m.flashLabel))
+	}
+	s.WriteString("\n")
+	if m.moves == 0 && (m.termWidth == 0 || m.termWidth >= 46) {
 		s.WriteString(descStyle.Render(wrapText(m.description, m.termWidth)) + "\n")
 	}
 	s.WriteString("\n")
@@ -222,21 +229,15 @@ func (m model) View() string {
 		s.WriteString(line + "\n")
 	}
 
-	// The message row is always reserved so the layout never jumps.
-	s.WriteString("\n")
 	if m.message != "" {
-		s.WriteString(statStyle.Render(m.message))
+		s.WriteString("\n" + statStyle.Render(m.message))
 	}
-	s.WriteString("\n" + statStyle.Render(fmt.Sprintf("Moves: %d / Par: %d · Locks left: %d", m.moves, m.par, m.locksRemaining)))
-	if m.flashTTL > 0 && m.flashLabel != "" {
-		s.WriteString("   " + flashLabelStyle.Render(m.flashLabel))
-	}
-	if m.termWidth > 0 && m.termWidth < 46 {
-		s.WriteString("\n" + dimStyle.Render("arrows/WASD move · Shift pull"))
-		s.WriteString("\n" + dimStyle.Render("u undo · r restart · q quit"))
-	} else {
-		s.WriteString("\n" + dimStyle.Render("Move: arrows / WASD / hjkl · Shift+move: pull"))
-		s.WriteString("\n" + dimStyle.Render("u undo · r restart · q quit"))
+	if m.moves == 0 {
+		if m.termWidth > 0 && m.termWidth < 46 {
+			s.WriteString("\n" + dimStyle.Render("arrows/WASD move · Shift pull"))
+		} else {
+			s.WriteString("\n" + dimStyle.Render("Move: arrows / WASD / hjkl · Shift+move: pull · u undo · r restart"))
+		}
 	}
 	return m.place(s.String())
 }

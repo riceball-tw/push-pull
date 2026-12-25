@@ -23,7 +23,7 @@ func TestViewCentersWithTerminalSize(t *testing.T) {
 	// First lines are padding; the title appears below them, indented.
 	titleLine := -1
 	for i, line := range lines {
-		if strings.Contains(line, "Level 1/10") {
+		if strings.Contains(line, "1/10 Push") {
 			titleLine = i
 			if !strings.HasPrefix(line, " ") {
 				t.Errorf("title should be indented when centered: %q", line)
@@ -93,7 +93,26 @@ func TestViewWrapsLongDescription(t *testing.T) {
 	if lipgloss.Height(view) != 15 {
 		t.Errorf("view should fill terminal height, got %d", lipgloss.Height(view))
 	}
-	if !strings.Contains(view, "Level 2/10") || !strings.Contains(view, "freely.") {
+	if !strings.Contains(view, "2/10 Runway") || !strings.Contains(view, "freely.") {
 		t.Errorf("title and full description should be visible:\n%s", view)
+	}
+}
+
+// Description and controls teach before the first move, then get out
+// of the board's way.
+func TestViewTextCollapsesAfterFirstMove(t *testing.T) {
+	m := newGameModel()
+	m.audioOnce = nil
+	if !strings.Contains(m.View(), "Match the lock") {
+		t.Fatal("description should show before the first move")
+	}
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")})
+	m = updated.(model)
+	view := m.View()
+	if strings.Contains(view, "Match the lock") || strings.Contains(view, "Shift+move") {
+		t.Errorf("text should collapse after the first move:\n%s", view)
+	}
+	if !strings.Contains(view, "moves 1/5") {
+		t.Errorf("one-line HUD should remain:\n%s", view)
 	}
 }
