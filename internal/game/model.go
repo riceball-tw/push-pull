@@ -163,7 +163,7 @@ func (m model) View() string {
 	if m.victory {
 		var s strings.Builder
 		s.WriteString(titleStyle.Render("✦ Victory ✦") + "\n\n")
-		s.WriteString(statStyle.Render(fmt.Sprintf("You finished all %d levels in %d moves (par %d).", len(levels), m.totalMoves, totalPar())) + "\n")
+		s.WriteString(statStyle.Render(fmt.Sprintf("All %d levels · %d moves · par %d", len(levels), m.totalMoves, totalPar())) + "\n")
 		if m.totalMoves <= totalPar() {
 			s.WriteString(lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#a6e3a1")).Render("At or under par. Clean pushing.") + "\n")
 		}
